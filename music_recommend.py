@@ -3,20 +3,98 @@ from openai import OpenAI
 
 st.set_page_config(page_title="🎵 노래 추천 서비스", page_icon="🎵", layout="centered")
 
-st.title("🎵 나만의 노래 추천 서비스")
-st.markdown("몇 가지 질문에 답하면 딱 맞는 노래를 추천해드려요!")
+# ── API Key: Streamlit Secrets 자동 로드, 없으면 사이드바 수동 입력 ──
+def get_api_key():
+    try:
+        return st.secrets["OPENAI_API_KEY"]
+    except Exception:
+        return st.session_state.get("manual_api_key", "")
 
-# OpenAI API Key 입력 (사이드바)
 with st.sidebar:
     st.header("⚙️ 설정")
-    api_key = st.text_input("OpenAI API Key", type="password", placeholder="sk-...")
-    st.markdown("---")
-    st.markdown("🔒 API 키는 저장되지 않으며, 현재 세션에서만 사용됩니다.")
+    try:
+        st.secrets["OPENAI_API_KEY"]
+        st.success("🔑 API Key 자동 로드됨")
+    except Exception:
+        manual_key = st.text_input("OpenAI API Key", type="password", placeholder="sk-...")
+        st.session_state["manual_api_key"] = manual_key
+        st.caption("🔒 키는 저장되지 않으며 현재 세션에서만 사용됩니다.")
 
+# ════════════════════════════════════════
+# 1. 상단 챗봇
+# ════════════════════════════════════════
+st.title("🎵 나만의 노래 추천 서비스")
 st.markdown("---")
 
-# 설문 문항
-st.subheader("📋 설문 응답")
+st.subheader("💬 음악 챗봇")
+st.caption("노래, 아티스트, 플레이리스트 등 음악에 관한 무엇이든 물어보세요!")
+
+if "chat_messages" not in st.session_state:
+    st.session_state.chat_messages = [
+        {"role": "assistant", "content": "안녕하세요! 🎵 음악에 관한 무엇이든 물어보세요. 노래 추천, 아티스트 정보, 플레이리스트 구성 등 도와드릴게요!"}
+    ]
+
+# 대화 기록 출력
+for msg in st.session_state.chat_messages:
+    with st.chat_message(msg["role"]):
+        st.markdown(msg["content"])
+
+# 입력창
+if user_input := st.chat_input("예: 비 오는 날 듣기 좋은 재즈 추천해줘"):
+    api_key = get_api_key()
+    if not api_key:
+        st.warning("API Key를 사이드바에서 입력해주세요.")
+    else:
+        st.session_state.chat_messages.append({"role": "user", "content": user_input})
+        with st.chat_message("user"):
+            st.markdown(user_input)
+
+        with st.chat_message("assistant"):
+            with st.spinner("생각 중..."):
+                try:
+                    client = OpenAI(api_key=api_key)
+                    response = client.chat.completions.create(
+                        model="gpt-4o-mini",
+                        messages=[
+                            {
+                                "role": "system",
+                                "content": (
+                                    "당신은 음악 전문 AI 어시스턴트입니다. "
+                                    "노래 추천, 아티스트 정보, 플레이리스트 구성, 음악 장르 설명 등 "
+                                    "음악에 관한 모든 질문에 친절하고 전문적으로 답변합니다. "
+                                    "요즘 틱톡·인스타·유튜브 쇼츠에서 유행하는 바이럴 댄스 챌린지 곡에도 밝습니다. "
+                                    "한국어로 대화합니다."
+                                )
+                            },
+                            *[{"role": m["role"], "content": m["content"]}
+                              for m in st.session_state.chat_messages],
+                        ],
+                        temperature=0.8,
+                        max_tokens=1024,
+                    )
+                    answer = response.choices[0].message.content
+                    st.markdown(answer)
+                    st.session_state.chat_messages.append({"role": "assistant", "content": answer})
+                except Exception as e:
+                    err = str(e)
+                    if "invalid_api_key" in err or "Incorrect API key" in err:
+                        st.error("❌ API 키가 올바르지 않습니다.")
+                    else:
+                        st.error(f"❌ 오류: {err}")
+
+if len(st.session_state.chat_messages) > 1:
+    if st.button("🗑️ 대화 초기화", key="clear_chat"):
+        st.session_state.chat_messages = [
+            {"role": "assistant", "content": "안녕하세요! 🎵 음악에 관한 무엇이든 물어보세요. 노래 추천, 아티스트 정보, 플레이리스트 구성 등 도와드릴게요!"}
+        ]
+        st.rerun()
+
+# ════════════════════════════════════════
+# 2. 설문 기반 노래 추천
+# ════════════════════════════════════════
+st.markdown("---")
+st.subheader("📋 설문으로 노래 추천받기")
+st.caption("아래 설문을 작성하면 디기디기춤 트렌드 곡을 포함한 맞춤 플레이리스트를 추천해드려요!")
 
 mood = st.selectbox(
     "1. 지금 기분이 어떤가요?",
@@ -54,8 +132,9 @@ extra = st.text_area(
 st.markdown("---")
 
 if st.button("🎶 노래 추천받기", use_container_width=True, type="primary"):
+    api_key = get_api_key()
     if not api_key:
-        st.error("왼쪽 사이드바에서 OpenAI API Key를 입력해주세요.")
+        st.error("API Key를 사이드바에서 입력해주세요.")
     elif mood == "선택해주세요" or activity == "선택해주세요":
         st.warning("기분과 현재 활동은 필수 항목입니다.")
     elif not genre:
@@ -64,7 +143,6 @@ if st.button("🎶 노래 추천받기", use_container_width=True, type="primary
         with st.spinner("🎵 딱 맞는 노래를 찾고 있어요..."):
             try:
                 client = OpenAI(api_key=api_key)
-
                 genre_str = ", ".join(genre)
                 prompt = f"""사용자의 설문 응답을 바탕으로 노래 5곡을 추천해주세요.
 
@@ -92,29 +170,23 @@ if st.button("🎶 노래 추천받기", use_container_width=True, type="primary
                 response = client.chat.completions.create(
                     model="gpt-4o-mini",
                     messages=[
-                        {
-                            "role": "system",
-                            "content": "당신은 감성적이고 취향 분석에 뛰어난 음악 큐레이터입니다. 사용자의 현재 상태와 취향을 깊이 이해하고 최적의 노래를 추천해줍니다."
-                        },
+                        {"role": "system", "content": "당신은 감성적이고 취향 분석에 뛰어난 음악 큐레이터입니다. 사용자의 현재 상태와 취향을 깊이 이해하고 최적의 노래를 추천해줍니다."},
                         {"role": "user", "content": prompt}
                     ],
                     temperature=0.8,
                 )
-
                 result = response.choices[0].message.content
-
                 st.success("✅ 추천 완료!")
                 st.subheader("🎼 맞춤 추천 플레이리스트")
                 st.markdown(result)
-
                 st.markdown("---")
                 st.markdown("💡 **팁**: 유튜브, 스포티파이, 멜론 등에서 위 곡들을 검색해보세요!")
 
             except Exception as e:
-                error_msg = str(e)
-                if "invalid_api_key" in error_msg or "Incorrect API key" in error_msg:
-                    st.error("❌ API 키가 올바르지 않습니다. 다시 확인해주세요.")
-                elif "quota" in error_msg.lower():
+                err = str(e)
+                if "invalid_api_key" in err or "Incorrect API key" in err:
+                    st.error("❌ API 키가 올바르지 않습니다.")
+                elif "quota" in err.lower():
                     st.error("❌ API 사용량이 초과되었습니다.")
                 else:
-                    st.error(f"❌ 오류가 발생했습니다: {error_msg}")
+                    st.error(f"❌ 오류가 발생했습니다: {err}")
